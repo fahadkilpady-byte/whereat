@@ -651,6 +651,9 @@
     font-family: 'IBM Plex Mono', monospace; font-size: 12px; font-weight: 700;
     color: var(--wfo); background: var(--wfo-bg); border-radius: 5px; padding: 3px 7px; flex-shrink: 0;
   }
+  .time-dur-badge.live-elapsed {
+    color: var(--wfo-mng); background: var(--wfo-mng-bg);
+  }
   .hours-input-row { display: flex; align-items: center; gap: 8px; }
   .hours-input {
     width: 80px; padding: 7px 10px;
@@ -774,6 +777,7 @@
   let viewYear, viewMonth;
   let toastTimer = null;
   let multiSelectMode = false;
+  let _pickerElapsedTick = null; // live elapsed ticker for the picker's start-time mode
   let selectedDates = new Set();
 
   const today = new Date();
@@ -894,6 +898,7 @@
     if (sessions[0].hours != null) return sessions[0].hours * 3600000;
     return sessions.reduce((sum, s) => {
       if (s.in && s.out) return sum + (s.out - s.in);
+      if (s.in && !s.out) return sum + Math.max(0, Date.now() - s.in); // start set, no end → elapsed so far
       return sum;
     }, 0);
   }
@@ -1400,7 +1405,12 @@
             }, 500);
           });
         }
-        if (timeTrackingEnabled) bindTimeEditor();
+        if (timeTrackingEnabled) {
+          bindTimeEditor();
+          // If start is already set with no end, kick off the live tick
+          const sessions = timeLog[dateKey] || [];
+          if (sessions.length && sessions[0].in && !sessions[0].out) startElapsedTick();
+        }
       }
     }
 
@@ -1475,9 +1485,22 @@
       if (sessions.length && sessions[0].hours != null) _timeMode = 'hours';
       else if (sessions.length && sessions[0].in) _timeMode = 'range';
 
-      const durMs = (range.start && range.end) ? (timeInputToMs(range.end) - timeInputToMs(range.start)) : 0;
-      const durLabel = _timeMode === 'range' && durMs > 0
-        ? `<span class="time-dur-badge">${formatDuration(durMs, true)}</span>` : '';
+      const startMs = range.start ? timeInputToMs(range.start) : null;
+      const endMs   = range.end   ? timeInputToMs(range.end)   : null;
+      const durMs   = (startMs && endMs) ? (endMs - startMs) : 0;
+      // If start set but no end → show elapsed since start time (may be negative if start > now, skip)
+      const elapsedMs = (startMs && !endMs) ? Math.max(0, Date.now() - startMs) : 0;
+
+      let durLabel = '';
+      if (_timeMode === 'range') {
+        if (durMs > 0) {
+          durLabel = `<span class="time-dur-badge">${formatDuration(durMs, true)}</span>`;
+        } else if (elapsedMs > 0) {
+          durLabel = `<span class="time-dur-badge live-elapsed" id="time-elapsed-badge">▶ ${formatDuration(elapsedMs, true)}</span>`;
+        } else if (startMs && !endMs) {
+          durLabel = `<span class="time-dur-badge live-elapsed" id="time-elapsed-badge">▶ 0m</span>`;
+        }
+      }
 
       const hoursVal = _timeMode === 'hours' ? (hrs != null ? hrs : '') : '';
       const rangeStartVal = _timeMode === 'range' ? range.start : '';
@@ -1505,6 +1528,22 @@
           </div>`}
         </div>
       `;
+    }
+
+    function startElapsedTick(){
+      stopElapsedTick();
+      _pickerElapsedTick = setInterval(() => {
+        const badge = document.getElementById('time-elapsed-badge');
+        if (!badge) { stopElapsedTick(); return; }
+        const sessions = timeLog[dateKey] || [];
+        if (!sessions.length || !sessions[0].in || sessions[0].out) { stopElapsedTick(); return; }
+        const elapsed = Math.max(0, Date.now() - sessions[0].in);
+        badge.textContent = `▶ ${formatDuration(elapsed, true)}`;
+      }, 10000); // update every 10s is plenty for hrs/min display
+    }
+
+    function stopElapsedTick(){
+      if (_pickerElapsedTick) { clearInterval(_pickerElapsedTick); _pickerElapsedTick = null; }
     }
 
     function bindTimeEditor(){
@@ -1537,19 +1576,23 @@
         saveTimeLog();
         // Update duration badge without rebuilding the whole editor
         // (rebuilding would reset the input the user just typed into)
-        const durBadge = wrap.querySelector('.time-dur-badge');
+        const rangeRow = wrap.querySelector('.time-range-row');
         const durMs = (startMs && endMs) ? (endMs - startMs) : 0;
-        if (durBadge) {
-          durBadge.textContent = durMs > 0 ? formatDuration(durMs, true) : '';
-        } else if (durMs > 0) {
-          // Badge didn't exist yet — append it
-          const rangeRow = wrap.querySelector('.time-range-row');
-          if (rangeRow) {
-            const badge = document.createElement('span');
-            badge.className = 'time-dur-badge';
-            badge.textContent = formatDuration(durMs, true);
-            rangeRow.appendChild(badge);
-          }
+        const elapsedMs = (startMs && !endMs) ? Math.max(0, Date.now() - startMs) : 0;
+        let badge = wrap.querySelector('.time-dur-badge');
+        if (durMs > 0) {
+          stopElapsedTick();
+          if (!badge) { badge = document.createElement('span'); badge.className = 'time-dur-badge'; if (rangeRow) rangeRow.appendChild(badge); }
+          badge.id = ''; badge.className = 'time-dur-badge';
+          badge.textContent = formatDuration(durMs, true);
+        } else if (startMs && !endMs) {
+          if (!badge) { badge = document.createElement('span'); badge.className = 'time-dur-badge live-elapsed'; badge.id = 'time-elapsed-badge'; if (rangeRow) rangeRow.appendChild(badge); }
+          badge.id = 'time-elapsed-badge'; badge.className = 'time-dur-badge live-elapsed';
+          badge.textContent = `▶ ${formatDuration(elapsedMs, true)}`;
+          startElapsedTick();
+        } else {
+          stopElapsedTick();
+          if (badge) badge.remove();
         }
         renderCalendar();
         renderReport();
@@ -1593,6 +1636,8 @@
   function closePicker(){
     const overlay = document.getElementById('picker-overlay');
     if (overlay) overlay.remove();
+    // Stop any live elapsed ticker
+    if (_pickerElapsedTick) { clearInterval(_pickerElapsedTick); _pickerElapsedTick = null; }
   }
   function setEntry(dateKey, value){
     if (value === null) delete entries[dateKey];
