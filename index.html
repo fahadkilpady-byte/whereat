@@ -1165,7 +1165,7 @@
       const entry = entries[key];
 
       let classes = 'day-cell';
-      if (weekend) classes += ' weekend';
+      if (weekend) classes += ' weekend workday'; // weekends are clickable too
       else if (beforeStart) classes += ' before-start';
       else classes += ' workday';
       if (isToday) classes += ' is-today';
@@ -1185,7 +1185,7 @@
         : '';
       const { cellBg, cellBorder } = wfoLocStyle(entry);
       const locStyle = (cellBg || cellBorder) ? ` style="${cellBg}${cellBorder}"` : '';
-      const checkMark = (multiSelectMode && !weekend && !beforeStart) ? `<span class="select-check">${selectedDates.has(key) ? '✓' : ''}</span>` : '';
+      const checkMark = (multiSelectMode && !beforeStart) ? `<span class="select-check">${selectedDates.has(key) ? '✓' : ''}</span>` : '';
       // Show time on WFO cells (only when time tracking is enabled)
       const dayMs = (timeTrackingEnabled && entry && entry.type === 'WFO') ? totalMsForDay(key) : 0;
       const timeLabel = dayMs > 0 ? `<span class="cell-time">${formatDuration(dayMs, true)}</span>` : '';
